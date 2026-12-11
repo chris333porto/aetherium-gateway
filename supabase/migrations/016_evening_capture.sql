@@ -52,11 +52,26 @@ create table if not exists public.trinity_threads (
   created_at  timestamptz not null default now()
 );
 
+-- Compass readings taken inside the App, kept per person. Before this they
+-- were written only to the single-operator file archive, which is off on the
+-- public backend, so readings were shown and then lost.
+create table if not exists public.compass_readings (
+  id             uuid        primary key default gen_random_uuid(),
+  token          text        not null,
+  created_at     timestamptz not null default now(),
+  hexagram_number int        not null,
+  hexagram_title text,
+  inputs         jsonb       not null,   -- { context, role, intention, …details }
+  coords         jsonb       not null    -- the nine coordinates as shown
+);
+create index if not exists compass_readings_token_idx on public.compass_readings (token, created_at desc);
+
 create index if not exists trinity_threads_token_idx on public.trinity_threads (token, question, day);
 
 alter table public.trinity_answers  enable row level security;
 alter table public.trinity_evenings enable row level security;
 alter table public.trinity_threads  enable row level security;
+alter table public.compass_readings enable row level security;
 
-revoke all on public.trinity_answers, public.trinity_evenings, public.trinity_threads from public, anon, authenticated;
-grant select, insert, update, delete on public.trinity_answers, public.trinity_evenings, public.trinity_threads to service_role;
+revoke all on public.trinity_answers, public.trinity_evenings, public.trinity_threads, public.compass_readings from public, anon, authenticated;
+grant select, insert, update, delete on public.trinity_answers, public.trinity_evenings, public.trinity_threads, public.compass_readings to service_role;
