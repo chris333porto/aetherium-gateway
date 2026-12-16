@@ -15,9 +15,7 @@ import type { NarrativeAnswers } from '../assessment/narrative'
 import { ASSESSMENT_VERSION, PROFILE_MODEL_VERSION } from '../types/results'
 
 export interface SavedAssessment {
-  id:         string
-  status:     string
-  created_at: string
+  id: string
 }
 
 // ── Create ───────────────────────────────────────────────────────────────────
@@ -25,13 +23,18 @@ export interface SavedAssessment {
 /**
  * Open a new assessment session. Call this when the user submits their last answer.
  * userId is null for anonymous (guest) sessions.
+ *
+ * The id is made here because visitors can add records but not read them back
+ * (migration 021).
  */
 export async function createAssessment(
   userId?: string | null
 ): Promise<SavedAssessment> {
-  const { data, error } = await supabase
+  const id = crypto.randomUUID()
+  const { error } = await supabase
     .from('assessments')
     .insert({
+      id,
       user_id:               userId ?? null,
       status:                'pending',
       assessment_version:    ASSESSMENT_VERSION,
@@ -39,11 +42,9 @@ export async function createAssessment(
       prompt_version:        '1.0',
       started_at:            new Date().toISOString(),
     })
-    .select('id, status, created_at')
-    .single()
 
   if (error) throw error
-  return data as SavedAssessment
+  return { id }
 }
 
 // ── Answers ──────────────────────────────────────────────────────────────────
@@ -115,14 +116,9 @@ export async function saveNarrativeAnswers(
  * Mark an assessment as completed. Call after scoring is done.
  */
 export async function markAssessmentComplete(assessmentId: string): Promise<void> {
-  const { error } = await supabase
-    .from('assessments')
-    .update({
-      status:       'completed',
-      completed_at: new Date().toISOString(),
-      updated_at:   new Date().toISOString(),
-    })
-    .eq('id', assessmentId)
+  const { error } = await supabase.rpc('complete_assessment', {
+    p_assessment_id: assessmentId,
+  })
 
   if (error) throw error
 }
