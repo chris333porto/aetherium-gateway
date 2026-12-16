@@ -1350,7 +1350,7 @@ country: id.location?.country || '',
                   color:      'rgba(224,90,58,0.7)',
                   fontStyle:  'italic',
                 }}>
-                  Something went wrong. Please try again.
+                  We couldn&apos;t save this. If you&apos;ve saved a profile before, sign in first, then save again.
                 </p>
               )}
 

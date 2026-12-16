@@ -21,8 +21,7 @@ import { getBalance } from '../scoring/normalize'
 import type { SignalQuality } from '../scoring/signal'
 
 export interface SavedProfileState {
-  id:         string
-  created_at: string
+  id: string
 }
 
 export interface SavedArchetypeResult {
@@ -52,9 +51,11 @@ export async function saveProfileState(params: {
   // Canon-aligned fields from the primary archetype
   const primaryArchetype = archetypeBlend.primary.archetype
 
-  const { data, error } = await supabase
+  const id = crypto.randomUUID()   // visitors can't read rows back (migration 021)
+  const { error } = await supabase
     .from('profile_states')
     .insert({
+      id,
       user_id:               userId ?? null,
       assessment_id:         assessmentId,
       assessment_version:    ASSESSMENT_VERSION,
@@ -166,11 +167,9 @@ export async function saveProfileState(params: {
       flow_state:           null,
       calling_orientation:  null,
     })
-    .select('id, created_at')
-    .single()
 
   if (error) throw error
-  return data as SavedProfileState
+  return { id }
 }
 
 // ── Archetype result ─────────────────────────────────────────────────────────
@@ -182,9 +181,11 @@ export async function saveArchetypeResult(params: {
 }): Promise<SavedArchetypeResult> {
   const { profileStateId, archetypeBlend, summary } = params
 
-  const { data, error } = await supabase
+  const id = crypto.randomUUID()
+  const { error } = await supabase
     .from('archetype_results')
     .insert({
+      id,
       profile_state_id:      profileStateId,
 
       primary_archetype_id:   archetypeBlend.primary.archetype.id,
@@ -205,11 +206,9 @@ export async function saveArchetypeResult(params: {
       blend_title: archetypeBlend.blendTitle,
       summary:     summary ?? null,
     })
-    .select('id')
-    .single()
 
   if (error) throw error
-  return data as SavedArchetypeResult
+  return { id }
 }
 
 // ── Fetch + reconstruct ───────────────────────────────────────────────────────
@@ -305,9 +304,9 @@ export async function fetchAndReconstructPayload(
 /**
  * Called when the user taps "Save your profile and continue" on the results page.
  *
- * 1. Upserts a `profiles` row keyed on email (idempotent — retapping is safe).
- * 2. Links the current `assessments` row to that profile.
- * 3. Links the current `profile_states` row to that profile.
+ * Saves through the `save_profile` database function (migration 021), which
+ * creates or finds the profile for this email and links the current
+ * `assessments` and `profile_states` rows to it. Retapping is safe.
  *
  * Throws on Supabase error so the caller can surface a message.
  */
@@ -324,54 +323,28 @@ export async function saveProfileRecord(params: {
   }
   assessmentId:   string | null
   profileStateId: string | null
-}): Promise<{ profileId: string }> {
+}): Promise<void> {
   const { identity, assessmentId, profileStateId } = params
 
   // Normalize email so stored value always matches what auth providers return
   const normalizedEmail = identity.email.toLowerCase().trim()
 
-  // 1. Upsert profiles row — email is the unique key
-  const { data: profile, error: profileErr } = await supabase
-    .from('profiles')
-    .upsert(
-      {
-        email:      normalizedEmail,
-        first_name: identity.firstName,
-        last_name:  identity.lastName,
-        birth_date: identity.birthDate  || null,
-        city:       identity.city       || null,
-        region:     identity.region     || null,
-        country:    identity.country    || null,
-        timezone:   identity.timezone   || null,
-        metadata:   {},
-      },
-      { onConflict: 'email' }
-    )
-    .select('id')
-    .single()
+  // The database function creates the profile or finds the existing one, then
+  // attaches this result. It refuses if the profile belongs to another account.
+  const { error } = await supabase.rpc('save_profile', {
+    p_email:            normalizedEmail,
+    p_first_name:       identity.firstName,
+    p_last_name:        identity.lastName,
+    p_birth_date:       identity.birthDate || null,
+    p_city:             identity.city      || null,
+    p_region:           identity.region    || null,
+    p_country:          identity.country   || null,
+    p_timezone:         identity.timezone  || null,
+    p_assessment_id:    assessmentId,
+    p_profile_state_id: profileStateId,
+  })
 
-  if (profileErr) throw profileErr
-  const profileId = (profile as { id: string }).id
-
-  // 2. Link assessments row
-  if (assessmentId) {
-    const { error: aErr } = await supabase
-      .from('assessments')
-      .update({ profile_id: profileId })
-      .eq('id', assessmentId)
-    if (aErr) throw aErr
-  }
-
-  // 3. Link profile_states row
-  if (profileStateId) {
-    const { error: psErr } = await supabase
-      .from('profile_states')
-      .update({ profile_id: profileId })
-      .eq('id', profileStateId)
-    if (psErr) throw psErr
-  }
-
-  return { profileId }
+  if (error) throw error
 }
 
 // ── Identity stitching (post sign-in) ────────────────────────────────────────
